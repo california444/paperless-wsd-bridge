@@ -1,0 +1,86 @@
+name: Pi-Image bauen
+
+# Baut bei jedem Push auf main ein arm64-Image für den Raspberry Pi und
+# veröffentlicht es in der GitHub Container Registry. Nur im Fork.
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: pi-image
+  cancel-in-progress: true
+
+jobs:
+  image:
+    name: Testen, bauen, veröffentlichen
+    if: github.repository_owner == 'california444'
+    runs-on: ubuntu-24.04-arm
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Code holen
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Volle Historie mit Tags, damit sich die Version aus dem letzten Release ableiten lässt
+          fetch-depth: 0
+
+      - name: Python einrichten
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15.3"
+
+      - name: Tests ausführen
+        run: |
+          pip install -r requirements.txt pytest
+          python -m pytest -q tests
+
+      # Angaben für den Startbanner. Das Basis-Image steht nur in der FROM-Zeile.
+      # Die Version ist der letzte Release-Tag, dahinter die Zahl der Commits
+      # seitdem: v0.1.6 genau auf dem Tag ergibt 0.1.6, 57 Commits später 0.1.6+57.
+      - name: Build-Angaben ermitteln
+        id: meta
+        run: |
+          base_image=$(awk '/^FROM /{print $2; exit}' Dockerfile | cut -d@ -f1)
+          describe=$(git describe --tags --long --match 'v[0-9]*')
+          tag=${describe%-*-g*}
+          commits=${describe#"$tag"-}
+          commits=${commits%%-*}
+          version=${tag#v}
+          if [ "$commits" != 0 ]; then version="$version+$commits"; fi
+          test -n "$base_image" && test -n "$version"
+          echo "base_image=$base_image" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Basis-Image $base_image, Version $version"
+
+      - name: Docker Buildx einrichten
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Bei der GitHub Container Registry anmelden
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Image bauen und veröffentlichen
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/arm64
+          push: true
+          # nextcloud = immer der neueste Stand, nextcloud-<SHA> = fester Stand zum Zurückgehen
+          tags: |
+            ghcr.io/${{ github.repository }}:nextcloud
+            ghcr.io/${{ github.repository }}:nextcloud-${{ github.sha }}
+          # Erscheinen im Startbanner unter "Laufzeit"
+          build-args: |
+            APP_VERSION=${{ steps.meta.outputs.version }}
+            APP_BASE_IMAGE=${{ steps.meta.outputs.base_image }}
+            APP_REVISION=${{ github.sha }}
+          # Verknüpft das Paket auf GitHub mit diesem Repo
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
