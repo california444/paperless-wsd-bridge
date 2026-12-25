@@ -5,8 +5,11 @@ import json
 import mimetypes
 import os
 import shutil
+import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import quote
 
 import img2pdf
 import requests
@@ -14,6 +17,11 @@ import requests
 
 DOCUMENT_EXTENSIONS = {".pdf", ".jpg", ".jpeg", ".png", ".tif", ".tiff"}
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".tif", ".tiff"}
+
+# Serializes uploads: scan workers and the retry thread share the ready spool.
+_upload_lock = threading.Lock()
+# Set after HTTP 401: retrying bad credentials would trigger Nextcloud's brute-force protection.
+_nextcloud_auth_failed = threading.Event()
 
 
 def spool_config(profile):
@@ -129,13 +137,16 @@ def process_completed_artifacts(profile, artifact_paths, metadata):
         return
 
     for artifact_path in artifact_paths:
-        try:
-            result = run_post_scan(profile, artifact_path, metadata)
-            print("Post-scan succeeded for %s: %s" % (artifact_path, result), flush=True)
-            handle_success(profile, artifact_path)
-        except Exception as exc:
-            print("Post-scan failed for %s: %s" % (artifact_path, exc), flush=True)
-            handle_failure(profile, artifact_path, str(exc))
+        with _upload_lock:
+            if not Path(artifact_path).exists():
+                continue  # already handled by another thread
+            try:
+                result = run_post_scan(profile, artifact_path, metadata)
+                print("Post-scan succeeded for %s: %s" % (artifact_path, result), flush=True)
+                handle_success(profile, artifact_path)
+            except Exception as exc:
+                print("Post-scan failed for %s: %s" % (artifact_path, exc), flush=True)
+                handle_failure(profile, artifact_path, str(exc))
 
 
 def process_manual_duplex(profile, file_name, image_paths, metadata):
@@ -170,11 +181,37 @@ def process_pending_ready(profiles):
             process_completed_artifacts(profile_by_id[profile_id], [path], metadata)
 
 
+def start_retry_thread(profiles, interval_seconds):
+    """Periodically retry artifacts left in the ready spool (failure_action: keep)."""
+    if interval_seconds <= 0:
+        return None
+
+    active = [p for p in profiles
+              if p.get("post_scan", {}).get("enabled", False)
+              and p["post_scan"].get("type", "none") != "none"]
+    if not active:
+        return None
+
+    def loop():
+        while True:
+            time.sleep(interval_seconds)
+            try:
+                process_pending_ready(active)
+            except Exception as exc:
+                print("Post-scan retry failed: %s" % exc, flush=True)
+
+    thread = threading.Thread(target=loop, daemon=True)
+    thread.start()
+    return thread
+
+
 def run_post_scan(profile, artifact_path, metadata):
     post_scan = profile.get("post_scan", {})
     kind = post_scan.get("type", "none")
     if kind == "paperless_api":
         return upload_to_paperless(profile, artifact_path, metadata)
+    if kind == "nextcloud_webdav":
+        return upload_to_nextcloud(profile, artifact_path)
     raise ValueError("Unsupported post_scan type: %s" % kind)
 
 
@@ -205,6 +242,49 @@ def upload_to_paperless(profile, artifact_path, metadata):
         return response.json()
     except ValueError:
         return response.text.strip()
+
+
+def upload_to_nextcloud(profile, artifact_path):
+    if _nextcloud_auth_failed.is_set():
+        raise RuntimeError("Nextcloud login failed earlier; fix the credentials and restart")
+
+    post_scan = profile["post_scan"]
+    settings = {}
+    for key, default_env in (("url", "NEXTCLOUD_WEBDAV_URL"),
+                             ("user", "NEXTCLOUD_USER"),
+                             ("password", "NEXTCLOUD_APP_PASSWORD")):
+        env_name = post_scan.get(key + "_env", default_env)
+        settings[key] = os.environ.get(env_name)
+        if not settings[key]:
+            raise RuntimeError("Nextcloud setting is not configured: %s" % env_name)
+
+    artifact = Path(artifact_path)
+    target = settings["url"].rstrip("/") + "/" + quote(artifact.name)
+    auth = (settings["user"], settings["password"])
+    timeout = int(post_scan.get("timeout_seconds", 120))
+    headers = {
+        "Content-Type": mimetypes.guess_type(artifact.name)[0] or "application/octet-stream",
+        "If-None-Match": "*",  # never overwrite an existing file
+    }
+    with artifact.open("rb") as f:
+        response = requests.put(target, data=f, headers=headers, auth=auth,
+                                timeout=timeout, allow_redirects=False)
+
+    if response.status_code == 401:
+        _nextcloud_auth_failed.set()
+        raise RuntimeError("Nextcloud login failed (HTTP 401); uploads paused until restart")
+    if response.status_code == 412:
+        # Name exists. Same size: an earlier upload succeeded but its response was lost.
+        existing = requests.head(target, auth=auth, timeout=timeout, allow_redirects=False,
+                                 headers={"Accept-Encoding": "identity"})
+        if (existing.status_code == 200
+                and existing.headers.get("Content-Length") == str(artifact.stat().st_size)):
+            return "already uploaded"
+        raise RuntimeError("Nextcloud upload refused: different file exists: %s" % artifact.name)
+    if response.status_code < 200 or response.status_code >= 300:
+        raise RuntimeError("Nextcloud upload failed: HTTP %s %s" %
+                           (response.status_code, response.text[:500]))
+    return "HTTP %s" % response.status_code
 
 
 def handle_success(profile, artifact_path):

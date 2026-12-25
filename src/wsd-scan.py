@@ -13,6 +13,7 @@ import wsd_discovery__structures
 import wsd_eventing__operations
 import wsd_globals
 import post_scan
+import presence
 import wsd_scan__events
 import wsd_transfer__operations
 import wsd_discovery__parsers
@@ -96,9 +97,12 @@ def start(args):
     post_scan.recover_abandoned_in_progress_for_profiles(wsd_globals.scan_profiles)
     post_scan.process_pending_ready(wsd_globals.scan_profiles)
 
+    post_scan.start_retry_thread(wsd_globals.scan_profiles, args.post_scan_retry_seconds)
+
     start_server_thread(args.listen_host, args.listen_port)
 
     retry_delay = args.retry_min_seconds
+    fast_retry_until = 0
     subscription_ttl = timedelta(seconds=args.subscription_ttl_seconds)
 
     while True:
@@ -106,15 +110,32 @@ def start(args):
             hosted_service = find_scanner_service(args)
             callback_url = args.callback_url or "http://%s:%d/wsd" % (args.self, args.listen_port)
             print("Callback address: %s" % callback_url, flush=True)
+            # Left over if the scanner was only unreachable, not switched off
+            unsubscribe_active_subscriptions()
             register_profiles(hosted_service, callback_url, subscription_ttl)
             retry_delay = args.retry_min_seconds
-            monitor_subscriptions(args.renew_interval_seconds, subscription_ttl)
+            monitor_subscriptions(args.renew_interval_seconds, subscription_ttl,
+                                  args.target, args.presence_interval_seconds)
         except KeyboardInterrupt:
             raise
         except Exception as exc:
-            print("Scanner subscription loop failed: %s" % exc, flush=True)
+            if args.presence_interval_seconds > 0 and (
+                    isinstance(exc, presence.ScannerOffline)
+                    or not presence.is_reachable(args.target)):
+                print("Scanner is offline; waiting until it is switched on", flush=True)
+                clear_active_profile_maps()
+                presence.wait_until_reachable(args.target, args.presence_interval_seconds)
+                print("Scanner is online", flush=True)
+                retry_delay = args.retry_min_seconds
+                fast_retry_until = time.monotonic() + 120
+                continue
+            print("Scanner subscription loop failed: %s" % (exc or type(exc).__name__), flush=True)
             unsubscribe_active_subscriptions()
             clear_active_profile_maps()
+            if time.monotonic() < fast_retry_until:
+                # The network is up before the scan service: keep trying at a short interval
+                time.sleep(min(5, args.presence_interval_seconds))
+                continue
             print("Retrying scanner connection in %d second(s)..." % retry_delay, flush=True)
             time.sleep(retry_delay)
             retry_delay = min(retry_delay * 2, args.retry_max_seconds)
@@ -168,9 +189,10 @@ def register_profiles(hosted_service, callback_url, subscription_ttl):
     print("Waiting for device-initiated scans...", flush=True)
 
 
-def monitor_subscriptions(renew_interval_seconds, subscription_ttl):
+def monitor_subscriptions(renew_interval_seconds, subscription_ttl,
+                          target=None, presence_interval_seconds=0):
     while True:
-        time.sleep(renew_interval_seconds)
+        wait_for_renewal(renew_interval_seconds, target, presence_interval_seconds)
         print("Renewing %d WSD subscription(s)..." % len(active_subscriptions), flush=True)
         for hosted_service, subscription_id, label in list(active_subscriptions):
             renewed = wsd_eventing__operations.wsd_renew(hosted_service,
@@ -179,6 +201,22 @@ def monitor_subscriptions(renew_interval_seconds, subscription_ttl):
             if not renewed:
                 raise RuntimeError("Subscription renewal failed for %s" % label)
         print("WSD subscriptions renewed", flush=True)
+
+
+def wait_for_renewal(renew_interval_seconds, target, presence_interval_seconds):
+    if presence_interval_seconds <= 0:
+        time.sleep(renew_interval_seconds)
+        return
+
+    renew_at = time.monotonic() + renew_interval_seconds
+    while True:
+        remaining = renew_at - time.monotonic()
+        if remaining <= 0:
+            return
+        time.sleep(min(presence_interval_seconds, remaining))
+        # Repeat a failed check, so that a single lost packet does not count as offline
+        if not any(presence.is_reachable(target) or time.sleep(1) for _ in range(3)):
+            raise presence.ScannerOffline("Scanner does not respond")
 
 
 def clear_active_profile_maps():
@@ -236,6 +274,12 @@ def main():
     list_parser.add_argument('--retry-max-seconds',
                              default=int(os.environ.get("WSD_RETRY_MAX_SECONDS", "300")),
                              type=int, help="Maximum scanner reconnect delay")
+    list_parser.add_argument('--presence-interval-seconds',
+                             default=int(os.environ.get("WSD_PRESENCE_INTERVAL_SECONDS", "30")),
+                             type=int, help="Seconds between checks whether the scanner is on (0 = off)")
+    list_parser.add_argument('--post-scan-retry-seconds',
+                             default=int(os.environ.get("WSD_POST_SCAN_RETRY_SECONDS", "300")),
+                             type=int, help="Seconds between retries of pending uploads (0 = off)")
     list_parser.set_defaults(func=start)
 
     args = parser.parse_args()

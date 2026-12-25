@@ -111,7 +111,7 @@ def soap_post_unicast(addr: str,
         t = random.uniform(min_delay, max_delay)
         while repeat:
             try:
-                response = requests.post(addr, headers=headers, data=data, timeout=100)
+                response = requests.post(addr, headers=headers, data=data, timeout=(5, 100))
                 if wsd_globals.debug and (response.status_code >= 400 or len(response.content) == 0):
                     print("SOAP POST %s -> HTTP %s, %d byte(s), headers=%s" %
                           (addr, response.status_code, len(response.content), dict(response.headers)),

@@ -23,6 +23,9 @@ if another device behaves differently.
   - `Paperless Duplex Fronts` stages the first pass.
   - `Paperless Duplex Backs` scans the second pass, reverses backs, interleaves
     pages, and uploads one PDF.
+- Optional upload to Nextcloud via WebDAV instead of Paperless, per profile.
+- Registers profiles again shortly after the scanner is switched on.
+- Periodic retry of failed uploads kept in the ready spool.
 - Durable spool directories for ready, failed, in-progress, uploaded, debug, and
   duplex staging files.
 
@@ -96,6 +99,32 @@ Optional settings:
 | `WSD_RENEW_INTERVAL_SECONDS` | `600` | Subscription renewal interval. |
 | `WSD_RETRY_MIN_SECONDS` | `10` | Initial reconnect delay. |
 | `WSD_RETRY_MAX_SECONDS` | `300` | Maximum reconnect delay. |
+| `WSD_PRESENCE_INTERVAL_SECONDS` | `30` | Interval for checking whether the scanner is switched on. Profiles are registered again when it is back. `0` disables it. |
+| `WSD_POST_SCAN_RETRY_SECONDS` | `300` | Interval for retrying uploads left in the ready spool. `0` disables it. |
+
+### Nextcloud upload
+
+Use the `nextcloud_webdav` post-scan type to upload to a Nextcloud folder:
+
+```yaml
+post_scan:
+  enabled: true
+  type: nextcloud_webdav
+  url_env: NEXTCLOUD_WEBDAV_URL
+  user_env: NEXTCLOUD_USER
+  password_env: NEXTCLOUD_APP_PASSWORD
+  timeout_seconds: 120
+  success_action: delete
+  failure_action: keep
+```
+
+`NEXTCLOUD_WEBDAV_URL` is the target folder, for example
+`https://cloud.example.com/remote.php/dav/files/scanner/Scans`. The folder must
+exist. Use an app password of a dedicated user. Existing files are never
+overwritten. With `failure_action: keep`, failed uploads are retried
+periodically; with `move` they go to the failed spool and are not retried.
+After HTTP 401, uploads pause until the service is restarted, so that wrong
+credentials do not trigger Nextcloud's brute-force protection.
 
 ## Docker
 
