@@ -126,6 +126,15 @@ periodically; with `move` they go to the failed spool and are not retried.
 After HTTP 401, uploads pause until the service is restarted, so that wrong
 credentials do not trigger Nextcloud's brute-force protection.
 
+### Startup status
+
+At startup the bridge logs once which build is running and how it is
+configured: version, Python and platform, the scanner address with its current
+state, the profiles with their upload target, the Nextcloud server, user and
+folder, and the number of documents waiting for upload. Image and commit appear
+only when the image build sets `APP_BASE_IMAGE` and `APP_REVISION`; the version
+comes from `APP_VERSION`. Passwords and tokens are never logged.
+
 ## Docker
 
 Build the image:

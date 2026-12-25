@@ -14,6 +14,7 @@ import wsd_eventing__operations
 import wsd_globals
 import post_scan
 import presence
+import startup_banner
 import wsd_scan__events
 import wsd_transfer__operations
 import wsd_discovery__parsers
@@ -95,6 +96,8 @@ def start(args):
     print("Loaded %d profile(s)" % len(wsd_globals.scan_profiles), flush=True)
     post_scan.ensure_spool_dirs_for_profiles(wsd_globals.scan_profiles)
     post_scan.recover_abandoned_in_progress_for_profiles(wsd_globals.scan_profiles)
+    # Once per start, not on every registration after the scanner comes back
+    startup_banner.log_startup_status(args, wsd_globals.scan_profiles)
     post_scan.process_pending_ready(wsd_globals.scan_profiles)
 
     post_scan.start_retry_thread(wsd_globals.scan_profiles, args.post_scan_retry_seconds)

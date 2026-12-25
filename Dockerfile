@@ -20,6 +20,15 @@ COPY src/templates/ /app/templates/
 RUN mkdir -p /app/profiles /spool \
     && chown -R 1000:1000 /app /spool
 
+# Build metadata for the startup banner. Kept at the end because the revision changes with
+# every commit and would otherwise invalidate the layers above. Empty when not set by the build.
+ARG APP_VERSION=""
+ARG APP_BASE_IMAGE=""
+ARG APP_REVISION=""
+ENV APP_VERSION=${APP_VERSION} \
+    APP_BASE_IMAGE=${APP_BASE_IMAGE} \
+    APP_REVISION=${APP_REVISION}
+
 USER 1000:1000
 EXPOSE 6666
 
