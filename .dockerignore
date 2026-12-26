@@ -12,7 +12,6 @@ htmlcov/
 .env.*
 !.env.example
 *.local.yaml
-my-values.yaml
 profiles/
 spool/
 scans/

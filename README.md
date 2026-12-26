@@ -157,39 +157,10 @@ docker run --rm \
   paperless-wsd-bridge
 ```
 
-## Helm
-
-The chart lives in `charts/paperless-wsd-bridge`.
-
-Create a values file from the example:
-
-```sh
-cp charts/paperless-wsd-bridge/values.example.yaml my-values.yaml
-```
-
-Set at least:
-
-- `image.repository`
-- `scanner.target`
-- `callback.url`
-- `paperless.apiUrl`
-- `paperless.apiToken.existingSecret` or `paperless.apiToken.value`
-
-Install:
-
-```sh
-helm upgrade --install paperless-wsd-bridge \
-  charts/paperless-wsd-bridge \
-  --values my-values.yaml
-```
-
-Profiles are rendered from `profiles` values into a ConfigMap and mounted at
-`/app/profiles`.
-
 ## Security Notes
 
-- Treat the Paperless API token as a secret. Prefer an existing Kubernetes
-  Secret over putting `paperless.apiToken.value` in a values file.
+- Treat the Paperless API token and the Nextcloud app password as secrets. Pass
+  them as environment variables, never in profile files.
 - The WSD callback server is intended for a trusted local network. Do not expose
   it to the public internet.
 - If `debug_retrieve_payloads` is enabled, retrieved image payloads are written
@@ -199,13 +170,13 @@ Profiles are rendered from `profiles` values into a ConfigMap and mounted at
 
 - The scanner must be able to connect back to `WSD_CALLBACK_URL`; this is often
   the first problem to check.
-- If scans register but do not start, try setting `scanner.endpointReference`
+- If scans register but do not start, try setting `WSD_SCANNER_EP_REF`
   from the scanner's WSD metadata.
 - If an ADF scan produces no pages in `Auto` mode, the bridge retries once with
   `Platen`.
 - Failed uploads are moved to the failed spool when `failure_action: move` is
-  configured. Ready artifacts are retried on service start when profile metadata
-  is available.
+  configured. Ready artifacts are retried on service start and every
+  `WSD_POST_SCAN_RETRY_SECONDS` when profile metadata is available.
 
 ## Development
 
@@ -217,41 +188,25 @@ python3 -m venv .venv
 pip install -r requirements.txt
 ```
 
-Basic validation:
+Run the checks:
 
 ```sh
 python3 -m compileall src
-helm lint charts/paperless-wsd-bridge
-helm template paperless-wsd-bridge charts/paperless-wsd-bridge
+pip install pytest
+python -m pytest -q tests
 ```
 
-Prepare a release commit, changelog entry, tag, and push:
+## Image
 
-```sh
-just release
-```
+Every push to `main` runs the tests and publishes a `linux/arm64` image via the
+`Docker-Image veröffentlichen` workflow:
 
-Pushing the release tag triggers the `Release` GitHub Actions workflow. The
-workflow publishes:
+- `ghcr.io/california444/paperless-wsd-bridge:nextcloud` for the latest state,
+- `ghcr.io/california444/paperless-wsd-bridge:nextcloud-<commit>` for a fixed
+  state.
 
-- a standalone Linux `amd64` release artifact,
-- a multi-arch GHCR Docker image for `linux/amd64` and `linux/arm64`, tagged
-  with the release version, `major.minor`, and `latest`,
-- a packaged Helm chart attached to the GitHub release as
-  `paperless-wsd-bridge-helm-<version>.tgz`,
-- a Helm repository update by dispatching `ammarlakis/helm-charts`.
-
-Useful release overrides:
-
-```sh
-RELEASE_PUSH=false just release
-RELEASE_VERSION=0.1.7 just release
-```
-
-The release command requires a clean working tree and uses `git-cliff` to build
-`CHANGELOG.md` from conventional commits. The Helm repository dispatch requires
-the `UPDATE_REGISTRY_APP_PRIVATE_KEY` repository secret used by the GitHub App
-that can run workflows in `ammarlakis/helm-charts`.
+Changes reach `main` only through pull requests. Dependabot proposes updates for
+Python packages, the base image, and GitHub Actions every Monday.
 
 ## License
 
