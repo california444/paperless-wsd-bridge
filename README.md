@@ -217,8 +217,8 @@ python -m pytest -q tests
 Every push to `main` runs the tests and publishes a `linux/arm64` image via the
 `Docker-Image veröffentlichen` workflow:
 
-- `ghcr.io/california444/paperless-wsd-bridge:nextcloud` for the latest state,
-- `ghcr.io/california444/paperless-wsd-bridge:nextcloud-<commit>` for a fixed
+- `ghcr.io/california444/paperless-wsd-bridge:latest` for the latest state,
+- `ghcr.io/california444/paperless-wsd-bridge:sha-<commit>` for a fixed
   state.
 
 Changes reach `main` only through pull requests. Dependabot proposes updates for

@@ -71,10 +71,10 @@ jobs:
           context: .
           platforms: linux/arm64
           push: true
-          # nextcloud = immer der neueste Stand, nextcloud-<SHA> = fester Stand zum Zurückgehen
+          # latest = immer der neueste Stand, sha-<SHA> = fester Stand zum Zurückgehen
           tags: |
-            ghcr.io/${{ github.repository }}:nextcloud
-            ghcr.io/${{ github.repository }}:nextcloud-${{ github.sha }}
+            ghcr.io/${{ github.repository }}:latest
+            ghcr.io/${{ github.repository }}:sha-${{ github.sha }}
           # Erscheinen im Startbanner unter "Laufzeit"
           build-args: |
             APP_VERSION=${{ steps.meta.outputs.version }}
