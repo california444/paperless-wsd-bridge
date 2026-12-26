@@ -12,6 +12,7 @@ import wsd_discovery__operations
 import wsd_discovery__structures
 import wsd_eventing__operations
 import wsd_globals
+import page_rotation
 import post_scan
 import presence
 import startup_banner
@@ -79,6 +80,10 @@ def read_profiles_from_yaml(profiles_dir):
             yaml_object = yaml.load(yaml_file, Loader=yaml.FullLoader)
             if not isinstance(yaml_object, dict):
                 raise RuntimeError("Scan profile is not a YAML mapping: %s" % file)
+            try:
+                page_rotation.rotate_backs(yaml_object)
+            except ValueError as exc:
+                raise RuntimeError("Invalid scan profile %s: %s" % (file, exc)) from exc
             profiles.append(yaml_object)
 
     return profiles

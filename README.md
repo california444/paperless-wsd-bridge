@@ -102,6 +102,22 @@ Optional settings:
 | `WSD_PRESENCE_INTERVAL_SECONDS` | `30` | Interval for checking whether the scanner is switched on. Profiles are registered again when it is back. `0` disables it. |
 | `WSD_POST_SCAN_RETRY_SECONDS` | `300` | Interval for retrying uploads left in the ready spool. `0` disables it. |
 
+### Automatic duplex
+
+Set `input_src: ADFDuplex` to scan both sides in one pass. Some scanners, for
+example the Epson ET-3950, deliver every back side upside down. Correct this in
+the profile:
+
+```yaml
+input_src: ADFDuplex
+rotate_backs: 180
+```
+
+`rotate_backs` rotates every second page before it is saved, without additional
+quality loss. Allowed values are `0` (default, no rotation) and `180`; the bridge
+refuses to start with any other value. The option has no effect with other input
+sources or with manual duplex.
+
 ### Nextcloud upload
 
 Use the `nextcloud_webdav` post-scan type to upload to a Nextcloud folder:
