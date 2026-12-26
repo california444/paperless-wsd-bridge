@@ -1,4 +1,4 @@
-name: Pi-Image bauen
+name: Docker-Image veröffentlichen
 
 # Baut bei jedem Push auf main ein arm64-Image für den Raspberry Pi und
 # veröffentlicht es in der GitHub Container Registry. Nur im Fork.
@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: pi-image
+  group: docker-image
   cancel-in-progress: true
 
 jobs:
