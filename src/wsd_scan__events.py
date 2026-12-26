@@ -13,6 +13,7 @@ import lxml.etree as etree
 from PIL import Image
 
 import mail_service
+import page_rotation
 import post_scan
 import wsd_common
 import wsd_eventing__operations
@@ -719,6 +720,7 @@ def _retrieve_scan_job_images(host,
         if img == Image.NONE:
             return image_id
 
+        img = page_rotation.correct_page(img, image_id, std_ticket.doc_params.input_src, profile)
         picture_file = "%s/%s.%s" % (work_dir, doc_name, save_format)
         img.save(picture_file, format=save_format, quality=profile["quality"])
         picture_files.append(picture_file)
